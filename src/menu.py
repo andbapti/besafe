@@ -2,7 +2,8 @@
 
 Al arrancar la app se muestra esta ventana con botones grandes para elegir qué hacer:
 iniciar la detección (que vigila a la vez persona, caras, caídas y envases), ver cómo
-enrolar, ver las últimas alertas o salir. Se usa solo OpenCV para no añadir dependencias.
+enrolar, ver las últimas alertas, cambiar la fuente de vídeo o salir. Se usa solo
+OpenCV para no añadir dependencias.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import numpy as np
 
 from src.alerts import KIND_LABELS
 from src.config import resolve_device, resolve_project_path
+from src.source_settings import clipboard_text, describe_source, scan_cameras
 from src.textutil import to_ascii
 
 # Acciones que devuelve el menú
@@ -24,6 +26,7 @@ ACTION_START = "start"
 ACTION_PROBE = "probe"
 ACTION_ENROLL = "enroll"
 ACTION_ALERTS = "alerts"
+ACTION_SOURCE = "source"
 ACTION_QUIT = "quit"
 
 MENU_WINDOW = "besafe · menú"
@@ -54,7 +57,8 @@ MENU_OPTIONS = (
     ("1", ACTION_START, "Iniciar detección"),
     ("2", ACTION_ENROLL, "Cómo enrolar a una persona"),
     ("3", ACTION_ALERTS, "Últimas alertas"),
-    ("4", ACTION_QUIT, "Salir"),
+    ("4", ACTION_SOURCE, "Cámara / fuente de vídeo"),
+    ("5", ACTION_QUIT, "Salir"),
 )
 
 ENROLL_LINES = [
@@ -89,8 +93,14 @@ class _Button:
     y2: int
 
 
-def _put_text(canvas: np.ndarray, text: str, origin, scale: float = 0.6,
-              color=BODY_TEXT, thickness: int = 1) -> None:
+def _put_text(
+    canvas: np.ndarray,
+    text: str,
+    origin,
+    scale: float = 0.6,
+    color=BODY_TEXT,
+    thickness: int = 1,
+) -> None:
     """Atajo para cv2.putText con tipografía y suavizado consistentes.
 
     El texto se convierte a ASCII: las fuentes de OpenCV no dibujan acentos.
@@ -124,8 +134,13 @@ def _build_buttons() -> List[_Button]:
         y1 = BUTTON_TOP + index * (BUTTON_HEIGHT + BUTTON_GAP)
         buttons.append(
             _Button(
-                key, action, label,
-                BUTTON_LEFT, y1, BUTTON_LEFT + BUTTON_WIDTH, y1 + BUTTON_HEIGHT,
+                key,
+                action,
+                label,
+                BUTTON_LEFT,
+                y1,
+                BUTTON_LEFT + BUTTON_WIDTH,
+                y1 + BUTTON_HEIGHT,
             )
         )
     return buttons
@@ -174,7 +189,7 @@ def render_menu(buttons: List[_Button], hover_index: int, context: str) -> np.nd
 
     _put_text(
         canvas,
-        "Selecciona con el ratón o pulsa 1-4  ·  Q para salir",
+        "Selecciona con el ratón o pulsa 1-5  ·  Q para salir",
         (BUTTON_LEFT, CANVAS_H - 26),
         scale=0.5,
         color=FOOTER_COLOR,
@@ -259,13 +274,14 @@ class Menu:
         self._context = self._build_context()
 
     def _build_context(self) -> str:
-        """Línea informativa: cámara configurada, dispositivo y personas enroladas."""
+        """Línea informativa: fuente configurada, dispositivo y personas enroladas."""
         video_cfg = self.cfg.get("video", {}) or {}
         face_cfg = self.cfg.get("face_auth", {}) or {}
         models_cfg = self.cfg.get("models", {}) or {}
+        source_label = describe_source(str(video_cfg.get("source", "0")))
         enrolled = count_enrolled_people(face_cfg.get("embeddings_path", "data/embeddings.json"))
         return (
-            f"Cámara: {video_cfg.get('source', '0')}  ·  Dispositivo: "
+            f"Fuente: {source_label}  ·  Dispositivo: "
             f"{resolve_device(str(models_cfg.get('device', 'auto')))}  ·  "
             f"Personas enroladas: {enrolled}"
         )
@@ -289,13 +305,14 @@ class Menu:
         cv2.setMouseCallback(self.window_name, self._on_mouse)
         self._hover = -1
         self._clicked = None
+        self._context = self._build_context()
 
         while True:
             canvas = render_menu(self._buttons, self._hover, self._context)
             cv2.imshow(self.window_name, canvas)
             key = cv2.waitKey(20) & 0xFF
 
-            if key in (27, ord("q")):
+            if key in (27, ord("q"), ord("Q")):
                 return ACTION_QUIT
             for button in self._buttons:
                 if key == ord(button.key):
@@ -315,3 +332,91 @@ class Menu:
             key = cv2.waitKey(20) & 0xFF
             if key != 255 or self._info_closed:
                 return
+
+    def choose_source(self, current_source: str) -> Optional[str]:
+        """Panel para elegir la fuente de vídeo. Devuelve la fuente o None si no cambia."""
+        cv2.namedWindow(self.window_name, cv2.WINDOW_AUTOSIZE)
+        cv2.setMouseCallback(self.window_name, lambda *_: None)
+
+        # Mensaje previo para que no parezca congelado mientras escanea cámaras
+        scanning = render_text_panel(
+            "Fuente de vídeo",
+            [f"Fuente actual: {current_source}", "", "Buscando cámaras locales..."],
+        )
+        cv2.imshow(self.window_name, scanning)
+        cv2.waitKey(1)
+
+        cameras = scan_cameras()
+
+        lines = [
+            f"Fuente actual: {current_source} ({describe_source(current_source)})",
+            "",
+            "Cámaras locales detectadas (integrada, USB, Continuity Camera):",
+        ]
+        if cameras:
+            for position, camera_index in enumerate(cameras[:9]):
+                lines.append(f"    tecla {position + 1}   ->   cámara {camera_index}")
+        else:
+            lines.append("    (ninguna: revisa los permisos de Cámara del Sistema)")
+        lines += [
+            "",
+            "    tecla U   ->   URL RTSP/HTTP (cámara IP o app de cámara del móvil)",
+            "    tecla F   ->   ruta de un vídeo local (.mp4 ...)",
+            "",
+            "Bluetooth: el vídeo no va por Bluetooth; usa una cámara USB, el iPhone",
+            "con Continuity Camera (sale como cámara local) o una app RTSP por Wi-Fi.",
+            "",
+            "Esc / Q -> volver sin cambiar",
+        ]
+
+        while True:
+            canvas = render_text_panel("Fuente de vídeo", lines)
+            cv2.imshow(self.window_name, canvas)
+            key = cv2.waitKey(20) & 0xFF
+            if key in (27, ord("q"), ord("Q")):
+                return None
+            if key in (ord("u"), ord("U")):
+                text = self._read_text(
+                    "URL de la cámara (RTSP/HTTP)",
+                    "Escribe la URL (si copiaste algo en el portapapeles, aparece ya puesta):",
+                )
+                if text:
+                    return text
+            elif key in (ord("f"), ord("F")):
+                text = self._read_text(
+                    "Ruta de un vídeo",
+                    "Escribe la ruta del fichero de vídeo:",
+                )
+                if text:
+                    return text
+            elif ord("1") <= key <= ord("9"):
+                position = key - ord("1")
+                if position < len(cameras):
+                    return str(cameras[position])
+
+    def _read_text(self, title: str, prompt: str) -> Optional[str]:
+        """Entrada de texto simple en la ventana (teclado; Enter acepta, Esc cancela)."""
+        text = clipboard_text()
+        while True:
+            canvas = render_text_panel(
+                title,
+                [
+                    prompt,
+                    "",
+                    text + "|",
+                    "",
+                    "Enter: aceptar   ·   Backspace: borrar   ·   Esc: cancelar",
+                ],
+            )
+            cv2.imshow(self.window_name, canvas)
+            key = cv2.waitKey(30) & 0xFF
+            if key == 255:
+                continue
+            if key in (13, 10):
+                return text.strip() or None
+            if key == 27:
+                return None
+            if key in (8, 127):
+                text = text[:-1]
+            elif 32 <= key <= 126:
+                text += chr(key)

@@ -228,7 +228,7 @@ class SpillRiskDetector:
         )
         if run_detection:
             self._last_objects = self.detect_objects(frame)
-        return self.evaluate(poses, self._last_objects, timestamp)
+        return self.evaluate(poses, self._last_objects, timestamp, frame_shape=frame.shape)
 
     def evaluate(
         self,

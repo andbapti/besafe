@@ -55,6 +55,7 @@ from src.menu import (
     ACTION_ALERTS,
     ACTION_ENROLL,
     ACTION_QUIT,
+    ACTION_SOURCE,
     ACTION_START,
     ENROLL_LINES,
     Menu,
@@ -77,6 +78,7 @@ from src.overlay import (
     draw_scene_object,
     draw_skeleton,
 )
+from src.source_settings import save_source, saved_source
 from src.sources import open_source
 from src.spill_risk import (
     LEVEL_HIGH,
@@ -91,16 +93,10 @@ from src.viewer import CMD_QUIT, CMD_SNAPSHOT, Viewer
 UNKNOWN_NAME = "Desconocido"
 
 
-# ------------------------------------------------------------------ nombres
-
 def assign_person_names(
     poses: Sequence[PersonPose], faces: Sequence[FaceMatch]
 ) -> Dict[int, str]:
-    """Asigna a cada persona el nombre del rostro que cae dentro de su caja.
-
-    Si no hay ningún rostro dentro de la caja de la persona, queda como "Desconocido".
-    Si hay varios (p. ej. alguien de fondo), se usa el de mayor área.
-    """
+    """Asigna a cada persona el nombre del rostro que cae dentro de su caja."""
     names: Dict[int, str] = {}
     for pose in poses:
         x1, y1, x2, y2 = pose.bbox
@@ -124,8 +120,6 @@ def identity_key(name: str, track_id: int) -> str:
     return name if name != UNKNOWN_NAME else f"{UNKNOWN_NAME}#{track_id}"
 
 
-# ------------------------------------------------------------------ alertas
-
 def handle_fall_events(
     alerts: AlertManager, events: Sequence[FallEvent], names: Dict[int, str]
 ) -> None:
@@ -147,19 +141,22 @@ def handle_fall_events(
             )
         elif event.kind == EVENT_TILT_RISK:
             alerts.notify(
-                identity, KIND_TILT_RISK,
+                identity,
+                KIND_TILT_RISK,
                 f"{event.reason} (torso {event.torso_angle_deg:.0f}°)",
                 details=details,
             )
         elif event.kind == EVENT_TILT_DANGER:
             alerts.notify(
-                identity, KIND_TILT_DANGER,
+                identity,
+                KIND_TILT_DANGER,
                 f"{event.reason} (torso {event.torso_angle_deg:.0f}°)",
                 details=details,
             )
         elif event.kind == EVENT_STUMBLE:
             alerts.notify(
-                identity, KIND_STUMBLE,
+                identity,
+                KIND_STUMBLE,
                 f"tropiezo/desequilibrio (torso {event.torso_angle_deg:.0f}°)",
                 details=details,
             )
@@ -185,8 +182,6 @@ def handle_spill_events(
             },
         )
 
-
-# ------------------------------------------------------------------- overlay
 
 def person_color(pose: PersonPose, risk_level: str) -> tuple:
     """Color de la persona según su postura y su nivel de riesgo de derrame."""
@@ -244,13 +239,15 @@ def draw_frame_overlay(
         if show_skeleton:
             draw_skeleton(frame, pose.keypoints, pose.keypoint_conf, color)
         draw_person(
-            frame, pose, names.get(pose.track_id, UNKNOWN_NAME), person_status(pose, risk_level), color
+            frame,
+            pose,
+            names.get(pose.track_id, UNKNOWN_NAME),
+            person_status(pose, risk_level),
+            color,
         )
 
     draw_hud(frame, fps, len(poses), alert_text)
 
-
-# ---------------------------------------------------------------- bucle main
 
 def run(
     cfg: dict,
@@ -318,8 +315,6 @@ def run(
     loop_started = prev_new_time
     fps_smooth = 0.0
 
-    # La ventana se muestra en otro proceso: en macOS, dibujar con OpenCV en el mismo
-    # proceso que usa MPS para las redes casi duplica el tiempo de inferencia.
     viewer = Viewer(window_name)
 
     try:
@@ -331,8 +326,6 @@ def run(
                 "Pulsa 'q' para salir y 's' para guardar una captura de diagnóstico."
             )
 
-            # Calentamiento: carga los modelos de rostro y compila los kernels antes de
-            # empezar a medir FPS (la primera inferencia de cada red es mucho más lenta).
             ok_warm, warm_frame = camera.read()
             if ok_warm and warm_frame is not None:
                 if mirror:
@@ -344,7 +337,6 @@ def run(
                 if hazard_detector is not None:
                     hazard_detector.process(warm_frame, [])
             loop_started = time.monotonic()
-            prev_time = loop_started
 
             while True:
                 ok, frame = camera.read()
@@ -355,8 +347,6 @@ def run(
                     time.sleep(0.01)
                     continue
 
-                # En directo se procesa cada frame nuevo de la cámara (no se repite el
-                # mismo frame: gastaría GPU sin mostrar nada nuevo).
                 current_frame_id = camera.frame_id()
                 if camera.is_live and current_frame_id == last_frame_id:
                     time.sleep(0.002)
@@ -369,25 +359,20 @@ def run(
 
                 frame_index += 1
 
-                # 1) Rostros (internamente cada N frames)
                 faces = face_auth.detect_and_identify(frame)
 
-                # 2) Pose: cada `pose_every` frames (empezando en el frame 1)
                 pose_updated = frame_index % pose_every == 1
                 if pose_updated:
                     last_poses, fall_events = fall_detector.process(frame)
                 else:
                     fall_events = []
 
-                # 3) Envases: cada `objects_every` frames (desfasado de la pose) y el
-                #    riesgo se evalúa en todos los frames con la última detección.
                 if frame_index % objects_every == 0:
                     last_objects = spill_detector.detect_objects(frame)
 
                 poses = last_poses
                 names = assign_person_names(poses, faces)
 
-                # 4) Riesgo de derrame (barato): se evalúa en todos los frames
                 spill_result = spill_detector.evaluate(poses, last_objects, frame_shape=frame.shape)
                 risk_by_track = {state.track_id: state for state in spill_result.states}
                 for pour in spill_result.pour_events:
@@ -403,7 +388,6 @@ def run(
                         },
                     )
 
-                # 4c) Agresión: golpes repetidos entre personas (con la pose recién calculada)
                 if aggression_detector is not None and pose_updated:
                     aggression_result = aggression_detector.process(poses, frame.shape)
                     last_aggression = list(aggression_result.active)
@@ -420,7 +404,6 @@ def run(
                             },
                         )
 
-                # 4d) Fuego / llama constante (color + constancia + parpadeo)
                 if fire_detector is not None and frame_index % fire_every == 0:
                     last_fire_state, fire_event = fire_detector.process(frame)
                     if fire_event is not None:
@@ -435,7 +418,6 @@ def run(
                             },
                         )
 
-                # 4b) Riesgos generales de la escena (objetos comunes) cada N frames
                 if hazard_detector is not None and frame_index % hazard_every == 0:
                     last_hazard_result = hazard_detector.process(frame, poses)
                     for hazard in last_hazard_result.events:
@@ -452,7 +434,6 @@ def run(
                             },
                         )
 
-                # 5) Alertas
                 handle_fall_events(alerts, fall_events, names)
                 handle_spill_events(alerts, spill_result.events, names)
                 active = alerts.active_alert()
@@ -461,7 +442,6 @@ def run(
                     label = KIND_LABELS.get(active.kind, active.kind)
                     alert_text = f"{label}: {active.person}"
 
-                # 6) FPS (solo con frames nuevos) y overlay
                 if is_new_frame:
                     now = time.monotonic()
                     dt = now - prev_new_time
@@ -476,8 +456,15 @@ def run(
                     new_frames += 1
 
                 draw_frame_overlay(
-                    frame, poses, names, risk_by_track, spill_result.objects,
-                    show_skeleton, show_objects, fps_smooth, alert_text,
+                    frame,
+                    poses,
+                    names,
+                    risk_by_track,
+                    spill_result.objects,
+                    show_skeleton,
+                    show_objects,
+                    fps_smooth,
+                    alert_text,
                 )
 
                 if show_objects and last_hazard_result is not None:
@@ -546,11 +533,7 @@ def save_snapshot(frame, out_dir: Optional[Path] = None) -> Path:
 
 
 def _save_snapshot_and_describe(camera, detector: "SpillRiskDetector", mirror: bool) -> None:
-    """Guarda el último frame SIN overlay y lista lo que ve YOLO con confianza baja.
-
-    Se usa con la tecla 's': es la forma de diagnosticar por qué no se detecta un envase
-    (el modelo puede estar viéndolo con una confianza por debajo del umbral).
-    """
+    """Guarda el último frame SIN overlay y lista lo que ve YOLO con confianza baja."""
     ok, raw = camera.read()
     if not ok or raw is None:
         print("[main] No se pudo capturar el frame.")
@@ -565,11 +548,7 @@ def _save_snapshot_and_describe(camera, detector: "SpillRiskDetector", mirror: b
 def run_object_probe(
     cfg: dict, source_override: Optional[str] = None, max_frames: Optional[int] = None
 ) -> None:
-    """Diagnóstico: muestra solo los envases detectados, su confianza e inclinación.
-
-    Sirve para comprobar con un vaso o una botella en la mano si el modelo lo detecta
-    y cuántos grados le calcula. Pulsa 'q' para volver al menú.
-    """
+    """Diagnóstico: muestra solo los envases detectados, su confianza e inclinación."""
     video_cfg = cfg.get("video", {}) or {}
     source = source_override if source_override is not None else video_cfg.get("source", "0")
     mirror = bool(video_cfg.get("mirror", True))
@@ -632,19 +611,25 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument("--config", type=Path, default=None, help="Ruta alternativa a config.yaml")
     parser.add_argument(
-        "--source", type=str, default=None,
+        "--source",
+        type=str,
+        default=None,
         help="Sobrescribe video.source ('1', 'video.mp4', 'rtsp://...')",
     )
     parser.add_argument(
-        "--max-frames", type=int, default=None,
+        "--max-frames",
+        type=int,
+        default=None,
         help="Sale tras procesar N frames (útil para pruebas)",
     )
     parser.add_argument(
-        "--no-menu", action="store_true",
+        "--no-menu",
+        action="store_true",
         help="Arranca directamente la detección sin mostrar el menú",
     )
     parser.add_argument(
-        "--probe-envases", action="store_true",
+        "--probe-envases",
+        action="store_true",
         help="Diagnóstico: solo detección de envases (pulsa 's' para guardar una captura)",
     )
     return parser.parse_args(argv)
@@ -654,6 +639,10 @@ def main(argv: Optional[List[str]] = None) -> None:
     """Punto de entrada: menú principal (o detección directa con --no-menu)."""
     args = parse_args(argv)
     cfg = load_config(args.config)
+
+    persisted = saved_source()
+    if args.source is None and persisted is not None:
+        cfg.setdefault("video", {})["source"] = persisted
 
     if args.probe_envases:
         try:
@@ -683,6 +672,13 @@ def main(argv: Optional[List[str]] = None) -> None:
                 menu.show_info("Cómo enrolar a una persona", ENROLL_LINES)
             elif action == ACTION_ALERTS:
                 menu.show_info("Últimas alertas", read_recent_alert_lines(cfg))
+            elif action == ACTION_SOURCE:
+                video_cfg = cfg.setdefault("video", {})
+                current_source = str(video_cfg.get("source", "0"))
+                chosen = menu.choose_source(current_source)
+                if chosen is not None:
+                    video_cfg["source"] = chosen
+                    save_source(chosen)
             elif action == ACTION_QUIT:
                 break
     except KeyboardInterrupt:
