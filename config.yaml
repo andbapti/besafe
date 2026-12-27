@@ -1,0 +1,179 @@
+# Configuración general del proyecto besafe
+
+video:
+  # "0" usa la cámara integrada del Mac.
+  # También puedes indicar una cámara USB ("1"), un vídeo local ("ruta/video.mp4")
+  # o una cámara IP ("rtsp://usuario:clave@ip:554/stream").
+  source: "0"
+  width: 1280
+  height: 720
+  fps: 30
+  # Voltear horizontalmente (modo espejo) para que sea más natural frente al Mac
+  mirror: true
+
+face_auth:
+  embeddings_path: "data/embeddings.json"
+  # Umbral de similitud coseno (0.0 a 1.0). Valores típicos con InsightFace: 0.40 - 0.55
+  similarity_threshold: 0.45
+  # Ejecutar el reconocimiento facial cada N frames (a 30 FPS, 45 = vez y media por segundo)
+  check_every_n_frames: 45
+  # Lado de la imagen de entrada del detector de rostros (480 = más FPS; 640 = más alcance)
+  det_size: 480
+
+fall_detector:
+  # Ventana temporal corta (en segundos) que se guarda en memoria
+  history_seconds: 2.0
+  # Velocidad vertical mínima normalizada (fracción de altura corporal/frame por segundo)
+  # para considerar que hay una bajada brusca de cadera/hombros
+  drop_velocity_threshold: 0.45
+  # Ángulo del torso respecto a la vertical (grados) a partir del cual se considera horizontal
+  horizontal_angle_deg: 55.0
+  # Tiempo mínimo (segundos) manteniendo postura horizontal para confirmar caída
+  sustain_seconds: 0.6
+  # Ángulo brusco de inclinación del torso para alertar de posible tropiezo/desequilibrio
+  stumble_tilt_deg: 30.0
+  # Ventana (segundos) para medir la bajada de cadera/hombros (velocidad vertical)
+  drop_window_seconds: 0.3
+  # Ventana (segundos) para medir el cambio brusco de inclinación del torso
+  stumble_window_seconds: 0.4
+  # Tiempo mínimo (segundos) manteniendo la inclinación de tropiezo
+  stumble_sustain_seconds: 0.25
+  # Caja al menos tan ancha como alta (ancho/alto >= este valor) => persona tumbada.
+  # Evita confundir "inclinado de pie" (agacharse) con caída.
+  lying_aspect_ratio: 1.0
+  # Segundos tumbado en el suelo para avisar de caída aunque no se mida la bajada
+  floor_sustain_seconds: 2.0
+  # Inclinación sostenida: tras N s -> alerta de RIESGO; tras M s -> alerta de PELIGRO
+  tilt_risk_seconds: 1.5
+  tilt_danger_seconds: 4.0
+  # Confianza mínima del detector de personas y de cada keypoint
+  person_conf: 0.5
+  keypoint_conf: 0.5
+
+spill_risk:
+  # Clases de objeto a vigilar (nombres estándar de COCO en YOLO)
+  target_classes:
+    - "cup"
+    - "bottle"
+  # Confianza mínima de detección de YOLO (baja: un envase tumbado o tapado puntúa menos)
+  confidence: 0.15
+  # Distancia máxima (en píxeles) entre una muñeca y el BORDE de la caja del envase
+  hand_distance_px: 140
+  # Ángulo de inclinación del envase (grados) respecto a la vertical para considerarlo inclinado
+  tilt_angle_deg: 22.0
+  # Tiempo sostenido (segundos) cerca de la mano + inclinado para elevar el riesgo
+  sustain_seconds: 0.6
+  # Confianza mínima del keypoint de muñeca
+  wrist_conf: 0.4
+  # Alargamiento mínimo de la máscara (eje largo / eje corto) para fiarse del ángulo
+  min_elongation: 1.2
+  # Buscar envases cada N frames (entre medias se reutiliza la última detección)
+  check_every_n_frames: 2
+  # Resolución de entrada de YOLO-seg (960 = detecta mejor botellas tumbadas/lejanas;
+  # se compensa con objects_every_n_frames en performance)
+  imgsz: 960
+  # Si la pasada normal no ve ningún envase, reintentar con la imagen girada 90°:
+  # una botella tumbada queda en vertical y YOLO la suele detectar así
+  rotate_fallback: true
+
+# Riesgos generales en la escena (objetos comunes: móvil, portátil, mochila, caja,
+# silla, cuchillo...). Las reglas son geométricas:
+#   - cortante (sharp_classes): siempre riesgo alto; si está junto a una persona o en el suelo,
+#     el motivo lo dice.
+#   - objeto pequeño junto a los tobillos de una persona -> riesgo de tropiezo (riesgo medio).
+hazard:
+  enabled: true
+  # Clases COCO que se consideran cortantes/peligrosas siempre
+  sharp_classes:
+    - "knife"
+    - "scissors"
+    - "fork"
+  # Confianza mínima del detector general de objetos
+  confidence: 0.3
+  # Resolución de entrada del modelo de detección (480 = rápido; 640 = mejor para objetos pequeños)
+  imgsz: 480
+  # Zona "suelo": borde inferior de la caja por debajo de esta fracción de la altura
+  floor_y_ratio: 0.55
+  # Ancho máximo (fracción del ancho) para que un objeto junto al pie cuente como tropiezo
+  # (una cama o un sofá no son un tropiezo)
+  max_near_object_width: 0.30
+  # Por debajo de esta confianza la clase no es fiable y se muestra como "Desconocido"
+  unknown_below: 0.45
+  # Distancia máxima (px) entre objeto y persona/tobillo para decir "junto a"
+  near_person_px: 160
+  # Tiempo que debe mantenerse la situación para avisar (anti-parpadeo)
+  sustain_seconds: 1.0
+
+# Fuego / llama constante (sin red: color del fuego + tiempo + parpadeo)
+fire:
+  enabled: true
+  # Área mínima de llamas respecto al encuadre (0.004 = 0.4 %)
+  min_area_ratio: 0.004
+  # Segundos que debe mantenerse la llama para confirmar (constante)
+  sustain_seconds: 1.5
+  # Variación mínima del área (parpadeo) para distinguir una llama de una luz fija
+  flicker_min: 0.15
+  # Cambio mínimo de forma entre muestras (1 - IoU) para no confundir una mancha fija
+  shape_change_min: 0.15
+  # Ventana (s) donde se mide el parpadeo
+  window_seconds: 2.0
+  # Muestras mínimas en la ventana antes de fiarse del parpadeo
+  min_samples: 4
+
+# Agresión por golpes repetidos (pose: velocidad de muñeca + zona de impacto)
+aggression:
+  enabled: true
+  # Velocidad mínima de la muñeca (alturas de pantalla por segundo) para contar un golpe
+  strike_speed: 2.0
+  # Distancia máxima al final del golpe a la cabeza/pecho de la otra persona
+  # (fracción de la altura del encuadre)
+  strike_distance_ratio: 0.15
+  # Ventana de tiempo (s) para contar golpes
+  window_seconds: 4.0
+  # Golpes mínimos en esa ventana para confirmar agresión (constancia, no un gesto)
+  min_strikes: 3
+  # Tiempo mínimo (s) entre dos golpes para no contarlos dos veces
+  strike_cooldown_seconds: 0.5
+  # Confianza mínima de los keypoints usados
+  min_keypoint_conf: 0.35
+
+# Modelos de Ultralytics (se descargan automáticamente la primera vez)
+models:
+  # Estimación de pose corporal: keypoints de 17 puntos COCO ("s" = más precisión que "n")
+  pose: "yolo11s-pose.pt"
+  # Detección general de objetos para riesgos de escena (COCO 80 clases, sin máscaras)
+  hazard: "yolo11s.pt"
+  # Detección + máscara de objetos (clases cup / bottle). Con "s" a imgsz=960 se detectan
+  # bien también las botellas tumbadas; "l" rendía mejor pero ralentizaba todo el pipeline.
+  objects: "yolo11s-seg.pt"
+  # Dispositivo de inferencia: "auto" usa MPS (GPU de Apple Silicon) si está disponible
+  device: "auto"
+
+# Rendimiento: cómo repartir el trabajo de los modelos entre frames
+performance:
+  # La pose se calcula cada N frames (3 = 10 Hz a 30 FPS). La lógica de caídas
+  # necesita al menos ~7 Hz para medir la bajada.
+  pose_every_n_frames: 3
+  # Los envases se calculan cada N frames (10 = 3 Hz) porque el modelo va a imgsz 960.
+  # El estado de riesgo se evalúa en todos los frames; la inclinación sostenida es lenta.
+  objects_every_n_frames: 10
+  # Los riesgos generales de la escena (objetos comunes) se calculan cada N frames
+  hazard_every_n_frames: 30
+  # El análisis de fuego (color sobre imagen reducida) se hace cada N frames
+  fire_every_n_frames: 2
+
+alerts:
+  # Tiempo mínimo (segundos) entre alertas repetidas para el mismo (persona, tipo_alerta)
+  cooldown_seconds: 10.0
+  log_path: "logs/alertas.jsonl"
+  # Cuántos segundos se queda visible la última alerta en la ventana de vista previa
+  display_seconds: 4.0
+
+display:
+  window_name: "besafe"
+  show_skeleton: true
+  show_objects: true
+  # Tamaño al que se envía la imagen a la ventana (0 = sin reescalar). Más pequeño
+  # = menos datos entre procesos y más fluidez en pantalla Retina.
+  width: 960
+  height: 540

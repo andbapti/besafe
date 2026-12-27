@@ -1,0 +1,18 @@
+# Captura de vídeo, dibujo de overlays en tiempo real y ventana de vista previa
+opencv-python>=4.9.0
+
+# Operaciones numéricas, vectores y cálculo de similitud coseno
+numpy>=1.26.0,<2.0.0
+
+# Lectura del archivo de configuración config.yaml
+PyYAML>=6.0.1
+
+# Estimación de pose corporal y detección de objetos (cup / bottle)
+# Nota: instala automáticamente PyTorch con soporte MPS para Apple Silicon (M4)
+ultralytics>=8.3.0
+
+# Detección facial y generación de embeddings multiángulo (enrolamiento local)
+insightface>=0.7.3
+
+# Motor de inferencia usado por InsightFace en macOS arm64 (Apple Silicon)
+onnxruntime>=1.17.0

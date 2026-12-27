@@ -1,0 +1,40 @@
+# Entornos virtuales
+.venv/
+venv/
+env/
+
+# Caché y archivos generados de Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Datos biométricos y privacidad (NUNCA subir rostros ni embeddings reales)
+data/enroll/*
+!data/enroll/.gitkeep
+data/embeddings.json
+
+# Logs y alertas locales
+logs/*
+!logs/.gitkeep
+*.jsonl
+
+# Vídeos de prueba y capturas sensibles
+*.mp4
+*.avi
+*.mov
+*.mkv
+captures/
+screenshots/
+
+# Pesos de modelos descargados automáticamente
+*.pt
+*.onnx
+
+# Archivos del sistema operativo y editores
+.DS_Store
+.vscode/
+.idea/
+mobileclip*
